@@ -1,10 +1,11 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Newtonsoft.Json;
-using RestSharp;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using HepsiburadaOrderService.Context;
@@ -34,14 +35,13 @@ namespace HepsiburadaOrderService
                 string apiPassword = "";
                 string merchantId = "";
                 string token = TokenManager.GetToken($"{apiUsername}:{apiPassword}");
-                var client = new RestClient("https://oms-external.hepsiburada.com/packages/merchantid/"+merchantId+"?timespan=96");
-                client.Timeout = -1;
-                var request = new RestRequest(Method.GET);
-                request.AddHeader("Authorization", $"Basic {token}");
-                request.AddParameter("text/plain", "", ParameterType.RequestBody);                
-                IRestResponse response = client.Execute(request);
-             
-                var deserializedHepsiburadaResponse = JsonConvert.DeserializeObject<List<HepsiburadaOrderContext>>(response.Content);
+                using var httpClient = new HttpClient();
+                using var request = new HttpRequestMessage(HttpMethod.Get, $"https://oms-external.hepsiburada.com/packages/merchantid/{merchantId}?timespan=96");
+                request.Headers.Authorization = new AuthenticationHeaderValue("Basic", token);
+                using var response = await httpClient.SendAsync(request, stoppingToken);
+                string responseContent = await response.Content.ReadAsStringAsync(stoppingToken);
+
+                var deserializedHepsiburadaResponse = JsonSerializer.Deserialize<List<HepsiburadaOrderContext>>(responseContent) ?? new List<HepsiburadaOrderContext>();
 
                 //try
                 //{}
@@ -190,8 +190,8 @@ namespace HepsiburadaOrderService
 
                 //    throw;
                 //}
-                _logger.LogInformation(response.Content);
-                Console.WriteLine(response.Content);
+                _logger.LogInformation(responseContent);
+                Console.WriteLine(responseContent);
                 await Task.Delay(10 * 1000, stoppingToken);
             }
         }

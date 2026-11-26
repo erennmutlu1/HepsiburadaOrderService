@@ -22,7 +22,10 @@ namespace HepsiburadaOrderService.DBContext
 
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
         {
-            _ = optionsBuilder.UseSqlServer(@"Data Source=(localdb)\MSSQLLocalDB;Initial Catalog=HepsiburadaOrderDatabase;Integrated Security=True");
+            if (!optionsBuilder.IsConfigured)
+            {
+                _ = optionsBuilder.UseSqlite("Data Source=hepsiburada.db");
+            }
         }
 
     }
