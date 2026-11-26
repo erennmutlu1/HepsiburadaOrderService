@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using HepsiburadaOrderService.Context;
 using HepsiburadaOrderService.DBContext;
 using HepsiburadaOrderService.Models.HepsiburadaContext;
 using HepsiburadaOrderService.Models.HepsiburadaModels;
@@ -73,125 +74,178 @@ namespace HepsiburadaOrderService
 
             await using var dbContext = await _dbContextFactory.CreateDbContextAsync(cancellationToken);
 
+            var packageNumbers = orders
+                .Select(o => o.packageNumber)
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+
+            var existingPackageNumbers = (await dbContext.HepsiburadaOrders
+                .Where(o => packageNumbers.Contains(o.packageNumber))
+                .Select(o => o.packageNumber)
+                .ToListAsync(cancellationToken))
+                .ToHashSet(StringComparer.Ordinal);
+
+            var newOrders = new List<HepsiburadaOrderContext>();
             foreach (HepsiburadaOrderContext content in orders)
             {
-                if (!dbContext.HepsiburadaOrders.Any(a => a.customerId == content.customerId))
+                if (string.IsNullOrWhiteSpace(content.packageNumber))
                 {
-                    var merchantTotalPrice = new HepsiburadaMerchantTotalPriceModel
-                    {
-                        currency = content.items[0].merchantTotalPrice.currency,
-                        amount = content.items[0].merchantTotalPrice.amount,
-                    };
-                    dbContext.Add(merchantTotalPrice);
-                    _ = dbContext.SaveChanges();
+                    _logger.LogWarning("Skipping order {OrderId} with missing packageNumber.", content.id);
+                    continue;
+                }
 
-                    var commission = new HepsiburadaCommissionModel
-                    {
-                        currency = content.items[0].commission.currency,
-                        amount = content.items[0].commission.amount
-                    };
-                    dbContext.Add(commission);
-                    _ = dbContext.SaveChanges();
-
-                    var merchantUnitPrice = new HepsiburadaMerchantUnitPriceModel
-                    {
-                        currency = content.items[0].merchantUnitPrice.currency,
-                        amount = content.items[0].merchantUnitPrice.amount
-                    };
-                    dbContext.Add(merchantUnitPrice);
-                    _ = dbContext.SaveChanges();
-
-                    var price = new HepsiburadaPriceModel
-                    {
-                        currency = content.items[0].price.currency,
-                        amount = content.items[0].price.amount
-                    };
-                    dbContext.Add(price);
-                    _ = dbContext.SaveChanges();
-
-                    var totalHBDiscount = new HepsiburadaTotalHBDiscountModel
-                    {
-                        currency = content.items[0].totalHBDiscount.currency,
-                        amount = content.items[0].totalHBDiscount.amount
-                    };
-                    dbContext.Add(totalHBDiscount);
-                    _ = dbContext.SaveChanges();
-
-                    var totalPrice = new HepsiburadaTotalPriceModel
-                    {
-                        currency = content.items[0].totalPrice.currency,
-                        amount = content.items[0].totalPrice.amount
-                    };
-                    dbContext.Add(totalPrice);
-                    _ = dbContext.SaveChanges();
-
-                    var unitHBDiscount = new HepsiburadaUnitHBDiscountModel
-                    {
-                        currency = content.items[0].unitHBDiscount.currency,
-                        amount = content.items[0].unitHBDiscount.amount
-                    };
-                    dbContext.Add(unitHBDiscount);
-                    _ = dbContext.SaveChanges();
-
-                    var items = new HepsiburadaItemModel
-                    {
-                        lineItemId = content.items[0].lineItemId,
-                        merchantId = content.items[0].merchantId,
-                        hbSku = content.items[0].hbSku,
-                        merchantSku = content.items[0].merchantSku,
-                        quantity = content.items[0].quantity,
-                        vat = content.items[0].vat,
-                        cargoPaymentInfo = content.items[0].cargoPaymentInfo,
-                        customizedText01 = content.items[0].customizedText01,
-                        customizedText02 = content.items[0].customizedText02,
-                        customizedText03 = content.items[0].customizedText03,
-                        customizedText04 = content.items[0].customizedText04,
-                        productName = content.items[0].productName,
-                        orderNumber = content.items[0].orderNumber,
-                        orderDate = content.items[0].orderDate,
-                        deliveryType = content.items[0].deliveryType,
-                        customerDelivery = content.items[0].customerDelivery,
-                        pickupTime = content.items[0].pickupTime,
-                        gtip = content.items[0].gtip,
-                        weight = content.items[0].weight,
-                        vatRate = content.items[0].vatRate
-                    };
-                    dbContext.Add(items);
-                    _ = dbContext.SaveChanges();
-
-                    var orderEntity = new HepsiburadaOrdersModel
-                    {
-                        id = content.id,
-                        status = content.status,
-                        customerId = content.customerId,
-                        orderDate = content.orderDate,
-                        dueDate = content.dueDate,
-                        barcode = content.barcode,
-                        packageNumber = content.packageNumber,
-                        cargoCompany = content.cargoCompany,
-                        shippingAddressDetail = content.shippingAddressDetail,
-                        recipientName = content.recipientName,
-                        shippingCountryCode = content.shippingCountryCode,
-                        shippingDistrict = content.shippingDistrict,
-                        shippingTown = content.shippingTown,
-                        shippingCity = content.shippingCity,
-                        email = content.email,
-                        phoneNumber = content.phoneNumber,
-                        companyName = content.companyName,
-                        billingAddress = content.billingAddress,
-                        billingCity = content.billingCity,
-                        billingTown = content.billingTown,
-                        billingDistrict = content.billingDistrict,
-                        taxOffice = content.taxOffice,
-                        taxNumber = content.taxNumber,
-                        identityNo = content.identityNo,
-                        shippingTotalPrice = content.shippingTotalPrice,
-                        customsTotalPrice = content.customsTotalPrice,
-                    };
-                    dbContext.Add(orderEntity);
-                    _ = dbContext.SaveChanges();
+                if (existingPackageNumbers.Add(content.packageNumber))
+                {
+                    newOrders.Add(content);
                 }
             }
+
+            if (newOrders.Count == 0)
+            {
+                return;
+            }
+
+            await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+
+            foreach (HepsiburadaOrderContext content in newOrders)
+            {
+                StageOrderEntities(content, dbContext);
+            }
+
+            await dbContext.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        private static void StageOrderEntities(HepsiburadaOrderContext content, HepsiburadaDBContext dbContext)
+        {
+            if (content.items is not null)
+            {
+                foreach (Item item in content.items)
+                {
+                    StageItemEntities(item, dbContext);
+                }
+            }
+
+            dbContext.Add(new HepsiburadaOrdersModel
+            {
+                id = content.id,
+                status = content.status,
+                customerId = content.customerId,
+                orderDate = content.orderDate,
+                dueDate = content.dueDate,
+                barcode = content.barcode,
+                packageNumber = content.packageNumber,
+                cargoCompany = content.cargoCompany,
+                shippingAddressDetail = content.shippingAddressDetail,
+                recipientName = content.recipientName,
+                shippingCountryCode = content.shippingCountryCode,
+                shippingDistrict = content.shippingDistrict,
+                shippingTown = content.shippingTown,
+                shippingCity = content.shippingCity,
+                email = content.email,
+                phoneNumber = content.phoneNumber,
+                companyName = content.companyName,
+                billingAddress = content.billingAddress,
+                billingCity = content.billingCity,
+                billingTown = content.billingTown,
+                billingDistrict = content.billingDistrict,
+                taxOffice = content.taxOffice,
+                taxNumber = content.taxNumber,
+                identityNo = content.identityNo,
+                shippingTotalPrice = content.shippingTotalPrice,
+                customsTotalPrice = content.customsTotalPrice
+            });
+        }
+
+        private static void StageItemEntities(Item item, HepsiburadaDBContext dbContext)
+        {
+            if (item.merchantTotalPrice is not null)
+            {
+                dbContext.Add(new HepsiburadaMerchantTotalPriceModel
+                {
+                    currency = item.merchantTotalPrice.currency,
+                    amount = item.merchantTotalPrice.amount
+                });
+            }
+
+            if (item.commission is not null)
+            {
+                dbContext.Add(new HepsiburadaCommissionModel
+                {
+                    currency = item.commission.currency,
+                    amount = item.commission.amount
+                });
+            }
+
+            if (item.merchantUnitPrice is not null)
+            {
+                dbContext.Add(new HepsiburadaMerchantUnitPriceModel
+                {
+                    currency = item.merchantUnitPrice.currency,
+                    amount = item.merchantUnitPrice.amount
+                });
+            }
+
+            if (item.price is not null)
+            {
+                dbContext.Add(new HepsiburadaPriceModel
+                {
+                    currency = item.price.currency,
+                    amount = item.price.amount
+                });
+            }
+
+            if (item.totalHBDiscount is not null)
+            {
+                dbContext.Add(new HepsiburadaTotalHBDiscountModel
+                {
+                    currency = item.totalHBDiscount.currency,
+                    amount = item.totalHBDiscount.amount
+                });
+            }
+
+            if (item.totalPrice is not null)
+            {
+                dbContext.Add(new HepsiburadaTotalPriceModel
+                {
+                    currency = item.totalPrice.currency,
+                    amount = item.totalPrice.amount
+                });
+            }
+
+            if (item.unitHBDiscount is not null)
+            {
+                dbContext.Add(new HepsiburadaUnitHBDiscountModel
+                {
+                    currency = item.unitHBDiscount.currency,
+                    amount = item.unitHBDiscount.amount
+                });
+            }
+
+            dbContext.Add(new HepsiburadaItemModel
+            {
+                lineItemId = item.lineItemId,
+                merchantId = item.merchantId,
+                hbSku = item.hbSku,
+                merchantSku = item.merchantSku,
+                quantity = item.quantity,
+                vat = item.vat,
+                cargoPaymentInfo = item.cargoPaymentInfo,
+                customizedText01 = item.customizedText01,
+                customizedText02 = item.customizedText02,
+                customizedText03 = item.customizedText03,
+                customizedText04 = item.customizedText04,
+                productName = item.productName,
+                orderNumber = item.orderNumber,
+                orderDate = item.orderDate,
+                deliveryType = item.deliveryType,
+                customerDelivery = item.customerDelivery,
+                pickupTime = item.pickupTime,
+                gtip = item.gtip,
+                weight = item.weight,
+                vatRate = item.vatRate
+            });
         }
     }
 }
