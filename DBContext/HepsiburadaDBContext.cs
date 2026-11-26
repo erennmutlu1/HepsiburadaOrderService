@@ -8,8 +8,17 @@ using HepsiburadaOrderService.Models.HepsiburadaModels;
 
 namespace HepsiburadaOrderService.DBContext
 {
-    class HepsiburadaDBContext:DbContext
+    public class HepsiburadaDBContext : DbContext
     {
+        public HepsiburadaDBContext()
+        {
+        }
+
+        public HepsiburadaDBContext(DbContextOptions<HepsiburadaDBContext> options)
+            : base(options)
+        {
+        }
+
         public DbSet<HepsiburadaOrdersModel> HepsiburadaOrders { get; set; }
         public DbSet<HepsiburadaItemModel>HepsiburadaItems { get; set; }
         public DbSet<HepsiburadaCommissionModel> HepsiburadaCommissions { get; set; }
